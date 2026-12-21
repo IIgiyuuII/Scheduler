@@ -1,5 +1,6 @@
 package com.example.schedule.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.schedule.R
@@ -33,9 +35,10 @@ data class CalendarAccess(
 @Composable
 fun CalendarScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = Modifier) {
     val state by vm.calendarState.collectAsState()
-    val events by vm.events.collectAsState()
-    val linked = events.mapNotNull { it.calendarEventId }.toSet()
+    val eventsState by vm.eventsState.collectAsState()
+    val linked = eventsState.eventsOrEmpty.mapNotNull { it.calendarEventId }.toSet()
     val cs = MaterialTheme.colorScheme
+    val compactLayout = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     LaunchedEffect(access.granted) { if (access.granted) vm.loadCalendar() }
 
@@ -61,22 +64,30 @@ fun CalendarScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifie
             }
             when (val s = state) {
                 CalendarState.Loading -> Box(
-                    Modifier.fillMaxWidth().padding(top = 32.dp),
+                    Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.Center,
                 ) { CircularProgressIndicator() }
 
-                is CalendarState.Error -> {
+                is CalendarState.Error -> Column(
+                    Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Banner(s.message, isError = true)
                     Button(onClick = { vm.loadCalendar() }) { Text("Повторить") }
                 }
 
                 is CalendarState.Ready -> if (s.events.isEmpty()) {
                     Column(
-                        Modifier.fillMaxWidth().padding(top = 48.dp),
+                        Modifier.fillMaxWidth().weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        AppIcon(R.drawable.ic_calendar, tint = cs.primary.copy(alpha = 0.35f), size = 72.dp)
-                        Spacer(Modifier.height(12.dp))
+                        AppIcon(
+                            R.drawable.ic_calendar,
+                            tint = cs.primary.copy(alpha = 0.35f),
+                            size = if (compactLayout) 44.dp else 72.dp,
+                        )
+                        Spacer(Modifier.height(if (compactLayout) 4.dp else 12.dp))
                         Text("В ближайшие 30 дней событий нет", color = cs.onSurfaceVariant)
                     }
                 } else {

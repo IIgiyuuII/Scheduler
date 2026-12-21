@@ -89,4 +89,22 @@ class TimeLogicTest {
             ReminderPlanner.plan(now, start, 15, notified = true),
         )
     }
+
+    @Test fun negativeReminderIsTreatedAsStartOfEvent() {
+        val now = 1_000_000L
+        val start = now + 30 * minute
+        assertEquals(
+            ReminderPlan.At(start),
+            ReminderPlanner.plan(now, start, -10, notified = false),
+        )
+    }
+
+    @Test fun zeroMinuteReminderIsExactlyAtStart() {
+        val now = 1_000_000L
+        val start = now + 30 * minute
+        assertEquals(
+            ReminderPlan.At(start),
+            ReminderPlanner.plan(now, start, 0, notified = false),
+        )
+    }
 }

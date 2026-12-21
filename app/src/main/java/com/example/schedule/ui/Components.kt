@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.schedule.R
@@ -29,24 +30,42 @@ fun AppIcon(
     Icon(painterResource(id), contentDescription = null, modifier = modifier.size(size), tint = tint)
 }
 
-/** Градиентная шапка с логотипом. */
+/** Градиентная шапка с логотипом. В альбомной ориентации компактная, чтобы оставить место списку. */
 @Composable
-fun AppHeader(title: String, subtitle: String) {
+fun AppHeader(title: String, subtitle: String, compact: Boolean = false) {
     Box(
         Modifier
             .fillMaxWidth()
             .background(
                 Brush.linearGradient(listOf(Brand1, Brand2)),
-                RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+                RoundedCornerShape(
+                    bottomStart = if (compact) 18.dp else 28.dp,
+                    bottomEnd = if (compact) 18.dp else 28.dp,
+                ),
             )
-            .padding(horizontal = 20.dp, vertical = 18.dp)
+            .padding(
+                horizontal = if (compact) 16.dp else 20.dp,
+                vertical = if (compact) 8.dp else 18.dp,
+            )
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(44.dp))
-            Spacer(Modifier.width(14.dp))
+            Image(
+                painterResource(R.drawable.ic_logo),
+                contentDescription = null,
+                modifier = Modifier.size(if (compact) 30.dp else 44.dp),
+            )
+            Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
             Column {
-                Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                Text(subtitle, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    title,
+                    color = Color.White,
+                    style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!compact) {
+                    Text(subtitle, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }

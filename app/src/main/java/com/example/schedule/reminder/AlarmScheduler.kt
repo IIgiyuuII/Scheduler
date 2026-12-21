@@ -10,28 +10,55 @@ import com.example.schedule.domain.ReminderPlan
 import com.example.schedule.domain.ReminderPlanner
 
 object AlarmScheduler {
-    /** Ставит (или заново ставит) напоминание. Повторный вызов заменяет прежний будильник того же события. */
+    /**
+     * Ставит два будильника: напоминание за N минут и отдельное уведомление в момент начала.
+     * Если N = 0, второго будильника нет: напоминание само сработает в момент начала.
+     */
     fun schedule(ctx: Context, e: EventEntity) {
-        val plan = ReminderPlanner.plan(System.currentTimeMillis(), e.startUtcMillis, e.remindMinutes, e.notified)
-        if (plan !is ReminderPlan.At) return
+        val now = System.currentTimeMillis()
+        val prePlan = ReminderPlanner.plan(now, e.startUtcMillis, e.remindMinutes, e.notified)
+        if (prePlan is ReminderPlan.At &&
+            (e.remindMinutes <= 0 || prePlan.triggerAtMillis < e.startUtcMillis)
+        ) {
+            scheduleAlarm(ctx, e, prePlan.triggerAtMillis, atStart = false)
+        }
+
+        // Уведомление «Событие начинается» нужно только если напоминание стоит раньше старта.
+        if (e.remindMinutes > 0) {
+            val startPlan = ReminderPlanner.plan(now, e.startUtcMillis, 0, notified = false)
+            if (startPlan is ReminderPlan.At) {
+                scheduleAlarm(ctx, e, startPlan.triggerAtMillis, atStart = true)
+            }
+        }
+    }
+
+    private fun scheduleAlarm(ctx: Context, e: EventEntity, triggerAtMillis: Long, atStart: Boolean) {
         val am = ctx.getSystemService(AlarmManager::class.java)
-        val pi = pending(ctx, e.id, e.title)
+        val pi = pending(ctx, e.id, e.title, atStart)
         // С Android 12 точные будильники требуют разрешения; без него — неточный
         if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pi)
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
         } else {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pi)
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
         }
     }
 
     fun cancel(ctx: Context, id: Long) {
-        ctx.getSystemService(AlarmManager::class.java).cancel(pending(ctx, id, ""))
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        am.cancel(pending(ctx, id, "", atStart = false))
+        am.cancel(pending(ctx, id, "", atStart = true))
     }
 
-    private fun pending(ctx: Context, id: Long, title: String): PendingIntent =
-        PendingIntent.getBroadcast(
-            ctx, id.toInt(),
-            Intent(ctx, ReminderReceiver::class.java).putExtra("id", id).putExtra("title", title),
+    private fun pending(ctx: Context, id: Long, title: String, atStart: Boolean): PendingIntent {
+        val requestCode = if (atStart) -id.toInt() - 1 else id.toInt()
+        return PendingIntent.getBroadcast(
+            ctx,
+            requestCode,
+            Intent(ctx, ReminderReceiver::class.java)
+                .putExtra("id", id)
+                .putExtra("title", title)
+                .putExtra("atStart", atStart),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+    }
 }

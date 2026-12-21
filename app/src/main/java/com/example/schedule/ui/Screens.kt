@@ -1,5 +1,7 @@
 package com.example.schedule.ui
 
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,14 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.schedule.R
 import com.example.schedule.data.EventEntity
-import com.example.schedule.domain.ConflictChecker
 import com.example.schedule.domain.EventTime
 import com.example.schedule.domain.ParseResult
-import com.example.schedule.domain.TimeSlot
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -39,7 +42,7 @@ private val examples = listOf(
 
 @Composable
 fun AddScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = Modifier) {
-    val events by vm.events.collectAsState()
+    val eventsState by vm.eventsState.collectAsState()
     var phrase by rememberSaveable { mutableStateOf("") }
     var showForm by rememberSaveable { mutableStateOf(false) }
     var title by rememberSaveable { mutableStateOf("") }
@@ -48,6 +51,8 @@ fun AddScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = M
     var time by rememberSaveable { mutableStateOf("") }   // ЧЧ:ММ
     var note by rememberSaveable { mutableStateOf("") }
     var remind by rememberSaveable { mutableStateOf("15") }
+
+    BackHandler(enabled = showForm) { showForm = false }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -61,6 +66,14 @@ fun AddScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = M
                 }
             }
         }
+        when (val state = eventsState) {
+            EventsUiState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            is EventsUiState.Error -> Column {
+                Banner(state.message, isError = true)
+                TextButton(onClick = { vm.retryEvents() }) { Text("Повторить") }
+            }
+            is EventsUiState.Ready -> Unit
+        }
         AppField(phrase, { phrase = it }, "Что и когда?", R.drawable.ic_sparkle)
 
         Row(
@@ -71,7 +84,7 @@ fun AddScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = M
         }
 
         Button(
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = RoundedCornerShape(16.dp),
             enabled = phrase.isNotBlank(),
             onClick = {
@@ -104,14 +117,9 @@ fun AddScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = M
         }
 
         if (showForm) {
-            val start = runCatching {
-                ZonedDateTime.of(LocalDate.parse(date.trim()), LocalTime.parse(time.trim()), ZoneId.systemDefault())
-            }.getOrNull()
-            val conflicts = if (start == null) emptyList() else ConflictChecker.findConflicts(
-                start.toInstant().toEpochMilli(),
-                start.plusHours(1).toInstant().toEpochMilli(),
-                events.map { TimeSlot(it.id, it.title, it.startUtcMillis, it.endUtcMillis) },
-            )
+            val start = vm.parseManualDateTime(date, time)
+            val remindMinutes = vm.parseRemindMinutes(remind)
+            val conflicts = if (start == null) emptyList() else vm.conflictsFor(start, 60 * 60_000L)
 
             Card(
                 Modifier.fillMaxWidth(),
@@ -133,6 +141,12 @@ fun AddScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = M
                         AppField(time, { time = it }, "Время", R.drawable.ic_clock, Modifier.weight(0.8f))
                     }
                     AppField(remind, { remind = it }, "Напомнить за (мин, 0 — в момент начала)", R.drawable.ic_bell)
+                    if (remindMinutes == null) {
+                        Banner(
+                            "Укажите целое число минут от 0 до ${EventViewModel.MAX_REMIND_MINUTES}.",
+                            isError = true,
+                        )
+                    }
                     if (conflicts.isNotEmpty()) {
                         Banner("Пересекается с: " + conflicts.joinToString { it.title }, isError = true)
                     }
@@ -143,11 +157,11 @@ fun AddScreen(vm: EventViewModel, access: CalendarAccess, modifier: Modifier = M
                     ) {
                         TextButton(onClick = { showForm = false }) { Text("Отмена") }
                         Button(
-                            modifier = Modifier.weight(1f).height(48.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(14.dp),
-                            enabled = start != null && title.isNotBlank() && remind.trim().toIntOrNull() != null,
+                            enabled = start != null && title.isNotBlank() && remindMinutes != null,
                             onClick = {
-                                vm.save(title, place, start!!, remind.trim().toInt())
+                                vm.save(title, place, start!!, remindMinutes!!)
                                 showForm = false; phrase = ""
                             },
                         ) {
@@ -175,11 +189,15 @@ fun AgendaScreen(
     onOpenHandled: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val events by vm.events.collectAsState()
+    val eventsState by vm.eventsState.collectAsState()
+    val events = eventsState.eventsOrEmpty
     var query by rememberSaveable { mutableStateOf("") }
     var mode by rememberSaveable { mutableIntStateOf(0) }            // 0 — день, 1 — неделя
     var anchorIso by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var editingId by rememberSaveable { mutableLongStateOf(-1L) }
+
+    // Назад сначала очищает поиск, затем возвращает на вкладку «Добавить» (обработчик в App).
+    BackHandler(enabled = query.isNotBlank()) { query = "" }
 
     // Событие, открытое из виджета: переходим на его день и показываем карточку для просмотра/правки
     LaunchedEffect(openEventId, events) {
@@ -199,6 +217,7 @@ fun AgendaScreen(
     val shortFmt = DateTimeFormatter.ofPattern("d MMM", ru)
 
     val today = LocalDate.now()
+    val compactLayout = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val anchor = LocalDate.parse(anchorIso)
     val searching = query.isNotBlank()
     val rangeStart = if (mode == 0) anchor else anchor.with(DayOfWeek.MONDAY)
@@ -240,19 +259,24 @@ fun AgendaScreen(
                 }
                 Row(
                     Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.primaryContainer)
                         .clickable { anchorIso = today.toString() }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AppIcon(R.drawable.ic_calendar, tint = MaterialTheme.colorScheme.onPrimaryContainer, size = 18.dp)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         if (mode == 0) dayTitle(anchor)
                         else rangeStart.format(shortFmt) + " – " + rangeEnd.format(shortFmt),
+                        modifier = Modifier.weight(1f),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
                 IconButton(onClick = { anchorIso = anchor.plusDays(step).toString() }) {
@@ -261,37 +285,57 @@ fun AgendaScreen(
             }
         }
 
-        if (groups.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().padding(top = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+        when (val state = eventsState) {
+            EventsUiState.Loading -> Box(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator() }
+
+            is EventsUiState.Error -> Column(
+                Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AppIcon(R.drawable.ic_calendar, tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), size = 72.dp)
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    when {
-                        searching -> "Ничего не найдено"
-                        mode == 0 -> "На этот день событий нет"
-                        else -> "На этой неделе событий нет"
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Banner(state.message, isError = true)
+                Button(onClick = { vm.retryEvents() }) { Text("Повторить") }
             }
-        } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                groups.forEach { (day, list) ->
-                    if (mode == 1 || searching) {
-                        item(key = "h$day") {
-                            Text(
-                                dayTitle(day),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
+
+            is EventsUiState.Ready -> if (groups.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    AppIcon(
+                        R.drawable.ic_calendar,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        size = if (compactLayout) 44.dp else 72.dp,
+                    )
+                    Spacer(Modifier.height(if (compactLayout) 4.dp else 12.dp))
+                    Text(
+                        when {
+                            searching -> "Ничего не найдено"
+                            mode == 0 -> "На этот день событий нет"
+                            else -> "На этой неделе событий нет"
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    groups.forEach { (day, list) ->
+                        if (mode == 1 || searching) {
+                            item(key = "h$day") {
+                                Text(
+                                    dayTitle(day),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                            }
                         }
-                    }
-                    items(list, key = { it.id }) { e ->
-                        EventCard(e, onEdit = { editingId = e.id }, onDelete = { vm.delete(e) })
+                        items(list, key = { it.id }) { e ->
+                            EventCard(e, onEdit = { editingId = e.id }, onDelete = { vm.delete(e) })
+                        }
                     }
                 }
             }
@@ -300,7 +344,7 @@ fun AgendaScreen(
 
     events.firstOrNull { it.id == editingId }?.let { e ->
         EditDialog(
-            e, events,
+            e, vm,
             onDismiss = { editingId = -1L },
             onSave = { t, p, st, r -> vm.update(e, t, p, st, r); editingId = -1L },
         )
@@ -324,7 +368,7 @@ private fun EventCard(e: EventEntity, onEdit: () -> Unit, onDelete: () -> Unit) 
                 Modifier.width(5.dp).fillMaxHeight()
                     .background(Brush.verticalGradient(listOf(Brand1, Brand2)))
             )
-            Column(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp).width(58.dp)) {
+            Column(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp).widthIn(min = 58.dp)) {
                 Text(e.startLocal().format(timeFmt), style = MaterialTheme.typography.titleMedium, color = cs.primary)
                 Text(e.endLocal().format(timeFmt), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
@@ -370,7 +414,7 @@ private fun EventCard(e: EventEntity, onEdit: () -> Unit, onDelete: () -> Unit) 
 @Composable
 private fun EditDialog(
     e: EventEntity,
-    events: List<EventEntity>,
+    vm: EventViewModel,
     onDismiss: () -> Unit,
     onSave: (String, String, ZonedDateTime, Int) -> Unit,
 ) {
@@ -383,16 +427,10 @@ private fun EditDialog(
     }
     var remind by rememberSaveable(e.id) { mutableStateOf(e.remindMinutes.toString()) }
 
-    val start = runCatching {
-        ZonedDateTime.of(LocalDate.parse(date.trim()), LocalTime.parse(time.trim()), ZoneId.systemDefault())
-    }.getOrNull()
+    val start = vm.parseManualDateTime(date, time)
+    val remindMinutes = vm.parseRemindMinutes(remind)
     val conflicts = if (start == null) emptyList() else {
-        val startMs = start.toInstant().toEpochMilli()
-        ConflictChecker.findConflicts(
-            startMs, startMs + (e.endUtcMillis - e.startUtcMillis),
-            events.map { TimeSlot(it.id, it.title, it.startUtcMillis, it.endUtcMillis) },
-            ignoreId = e.id,   // событие не конфликтует само с собой
-        )
+        vm.conflictsFor(start, e.endUtcMillis - e.startUtcMillis, ignoreId = e.id)
     }
 
     AlertDialog(
@@ -406,6 +444,12 @@ private fun EditDialog(
                 AppField(date, { date = it }, "Дата (ГГГГ-ММ-ДД)", R.drawable.ic_calendar)
                 AppField(time, { time = it }, "Время (ЧЧ:ММ)", R.drawable.ic_clock)
                 AppField(remind, { remind = it }, "Напомнить за (мин)", R.drawable.ic_bell)
+                if (remindMinutes == null) {
+                    Banner(
+                        "Укажите целое число минут от 0 до ${EventViewModel.MAX_REMIND_MINUTES}.",
+                        isError = true,
+                    )
+                }
                 if (conflicts.isNotEmpty()) {
                     Banner("Пересекается с: " + conflicts.joinToString { it.title }, isError = true)
                 }
@@ -413,8 +457,8 @@ private fun EditDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = start != null && title.isNotBlank() && remind.trim().toIntOrNull() != null,
-                onClick = { onSave(title, place, start!!, remind.trim().toInt()) },
+                enabled = start != null && title.isNotBlank() && remindMinutes != null,
+                onClick = { onSave(title, place, start!!, remindMinutes!!) },
             ) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },

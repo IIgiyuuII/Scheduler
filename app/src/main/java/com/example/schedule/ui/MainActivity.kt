@@ -6,20 +6,23 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.schedule.R
 import java.time.ZoneId
@@ -129,43 +132,108 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class AppTab(val label: String, val icon: Int, val subtitle: String)
+
+private val appTabs = listOf(
+    AppTab("Добавить", R.drawable.ic_add, "Напишите событие обычной фразой"),
+    AppTab("Повестка", R.drawable.ic_calendar, "Ваши события и напоминания"),
+    AppTab("Календарь", R.drawable.ic_sync, "События из календаря телефона"),
+)
+
 @Composable
 private fun App(vm: EventViewModel, openEventId: Long, onOpenHandled: () -> Unit, access: CalendarAccess) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isOnline = rememberIsOnline()
+
     LaunchedEffect(openEventId) { if (openEventId >= 0) tab = 1 }
+    // Назад с «Повестки» и «Календаря» возвращает на экран ввода, а не закрывает приложение.
+    BackHandler(enabled = tab != 0) { tab = 0 }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = tab == 0, onClick = { tab = 0 },
-                    icon = { AppIcon(R.drawable.ic_add) }, label = { Text("Добавить") },
-                )
-                NavigationBarItem(
-                    selected = tab == 1, onClick = { tab = 1 },
-                    icon = { AppIcon(R.drawable.ic_calendar) }, label = { Text("Повестка") },
-                )
-                NavigationBarItem(
-                    selected = tab == 2, onClick = { tab = 2 },
-                    icon = { AppIcon(R.drawable.ic_sync) }, label = { Text("Календарь") },
-                )
+            if (!isLandscape) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    appTabs.forEachIndexed { index, item ->
+                        NavigationBarItem(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            icon = { AppIcon(item.icon) },
+                            label = { Text(item.label) },
+                        )
+                    }
+                }
             }
         },
     ) { pad ->
-        Column(Modifier.padding(pad)) {
-            AppHeader(
-                title = "Помощник по расписанию",
-                subtitle = when (tab) {
-                    0 -> "Напишите событие обычной фразой"
-                    1 -> "Ваши события и напоминания"
-                    else -> "События из календаря телефона"
-                },
-            )
-            when (tab) {
-                0 -> AddScreen(vm, access, Modifier.weight(1f))
-                1 -> AgendaScreen(vm, openEventId, onOpenHandled, Modifier.weight(1f))
-                else -> CalendarScreen(vm, access, Modifier.weight(1f))
+        if (isLandscape) {
+            Row(Modifier.padding(pad).fillMaxSize()) {
+                NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0)) {
+                    appTabs.forEachIndexed { index, item ->
+                        NavigationRailItem(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            icon = { AppIcon(item.icon) },
+                            label = { Text(item.label) },
+                        )
+                    }
+                }
+                AppBody(
+                    tab = tab,
+                    vm = vm,
+                    openEventId = openEventId,
+                    onOpenHandled = onOpenHandled,
+                    access = access,
+                    compactHeader = true,
+                    isOnline = isOnline,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
             }
+        } else {
+            AppBody(
+                tab = tab,
+                vm = vm,
+                openEventId = openEventId,
+                onOpenHandled = onOpenHandled,
+                access = access,
+                compactHeader = false,
+                isOnline = isOnline,
+                modifier = Modifier.padding(pad).fillMaxSize(),
+            )
         }
+    }
+}
+
+@Composable
+private fun AppBody(
+    tab: Int,
+    vm: EventViewModel,
+    openEventId: Long,
+    onOpenHandled: () -> Unit,
+    access: CalendarAccess,
+    compactHeader: Boolean,
+    isOnline: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        AppHeader(
+            title = "Помощник по расписанию",
+            subtitle = appTabs[tab].subtitle,
+            compact = compactHeader,
+        )
+        if (!isOnline) OfflineBanner()
+        when (tab) {
+            0 -> AddScreen(vm, access, Modifier.weight(1f))
+            1 -> AgendaScreen(vm, openEventId, onOpenHandled, Modifier.weight(1f))
+            else -> CalendarScreen(vm, access, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun OfflineBanner() {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Banner("Нет сети. Приложение работает офлайн.", isError = false)
     }
 }

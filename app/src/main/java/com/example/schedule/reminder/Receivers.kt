@@ -20,12 +20,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.TimeZone
 
-/** Срабатывает за N минут до события: показывает уведомление и отмечает событие как «напомнено». */
+/** Срабатывает за N минут до события или в момент начала: показывает уведомление. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val app = ctx.applicationContext
         val id = intent.getLongExtra("id", -1L)
-        showNotification(app, id, intent.getStringExtra("title") ?: "Событие")
+        val atStart = intent.getBooleanExtra("atStart", false)
+        showNotification(app, id, intent.getStringExtra("title") ?: "Событие", atStart)
 
         if (id >= 0) {
             val result = goAsync()
@@ -40,7 +41,7 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun showNotification(ctx: Context, id: Long, title: String) {
+    private fun showNotification(ctx: Context, id: Long, title: String, atStart: Boolean) {
         val nm = NotificationManagerCompat.from(ctx)
         nm.createNotificationChannel(
             NotificationChannelCompat.Builder("reminders", NotificationManagerCompat.IMPORTANCE_HIGH)
@@ -56,7 +57,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val n = NotificationCompat.Builder(ctx, "reminders")
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
-            .setContentText("Скоро начнётся")
+            .setContentText(if (atStart) "Событие начинается" else "Скоро начнётся")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

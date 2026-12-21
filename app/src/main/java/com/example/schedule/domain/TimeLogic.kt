@@ -33,7 +33,8 @@ sealed interface ReminderPlan {
 object ReminderPlanner {
     fun plan(nowMillis: Long, startMillis: Long, remindMinutes: Int, notified: Boolean): ReminderPlan {
         if (startMillis <= nowMillis) return ReminderPlan.Skip              // событие уже началось
-        val trigger = startMillis - remindMinutes * 60_000L
+        // Отрицательное значение из старых данных трактуем как «в момент начала».
+        val trigger = startMillis - remindMinutes.coerceAtLeast(0) * 60_000L
         if (trigger > nowMillis) return ReminderPlan.At(trigger)            // обычный случай
         // Время напоминания уже прошло. Если уведомление не показывали (телефон был выключен
         // или событие создано впритык) — покажем сразу, иначе не повторяемся.

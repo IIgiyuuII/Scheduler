@@ -3,3 +3,6 @@
 local.properties
 .idea/
 build/
+
+# Временные скриншоты и дампы UI при ручной проверке
+emulator_*

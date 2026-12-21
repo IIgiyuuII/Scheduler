@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,13 +72,22 @@ private val TEXT = ColorProvider(day = Color(0xFF1B1A2E), night = Color(0xFFE8E6
 private val TEXT_SOFT = ColorProvider(day = Color(0xFF4B4A63), night = Color(0xFFC9C7E3))
 private val ACCENT = ColorProvider(day = Color(0xFF4F46E5), night = Color(0xFFA5B4FC))
 
+private const val MAX_WIDGET_EVENTS = 8
+
 class ScheduleWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        // Данные читаем из Room вне главного потока, при каждой перерисовке
-        val events = withContext(Dispatchers.IO) {
-            AppDb.get(context).eventDao().upcoming(System.currentTimeMillis(), 8)
+        val dao = AppDb.get(context).eventDao()
+        // Начальные данные грузим до provideContent. После этого подписываемся на Room:
+        // Glance updateAll не перезапускает provideGlance, если сессия виджета уже активна.
+        val initial = withContext(Dispatchers.IO) {
+            dao.upcoming(System.currentTimeMillis(), MAX_WIDGET_EVENTS)
         }
-        provideContent { Content(events) }
+        provideContent {
+            val allEvents by dao.observeAll().collectAsState(initial = initial)
+            val now = System.currentTimeMillis()
+            val events = allEvents.filter { it.endUtcMillis > now }.take(MAX_WIDGET_EVENTS)
+            Content(events)
+        }
     }
 }
 
