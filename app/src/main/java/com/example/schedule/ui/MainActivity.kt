@@ -145,6 +145,12 @@ private fun App(vm: EventViewModel, openEventId: Long, onOpenHandled: () -> Unit
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isOnline = rememberIsOnline()
+    val airplaneMode = rememberAirplaneMode()
+    val offlineMessage = when {
+        airplaneMode -> "Авиарежим включён. Приложение работает офлайн."
+        !isOnline -> "Нет сети. Приложение работает офлайн."
+        else -> null
+    }
 
     LaunchedEffect(openEventId) { if (openEventId >= 0) tab = 1 }
     // Назад с «Повестки» и «Календаря» возвращает на экран ввода, а не закрывает приложение.
@@ -186,7 +192,7 @@ private fun App(vm: EventViewModel, openEventId: Long, onOpenHandled: () -> Unit
                     onOpenHandled = onOpenHandled,
                     access = access,
                     compactHeader = true,
-                    isOnline = isOnline,
+                    offlineMessage = offlineMessage,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -198,7 +204,7 @@ private fun App(vm: EventViewModel, openEventId: Long, onOpenHandled: () -> Unit
                 onOpenHandled = onOpenHandled,
                 access = access,
                 compactHeader = false,
-                isOnline = isOnline,
+                offlineMessage = offlineMessage,
                 modifier = Modifier.padding(pad).fillMaxSize(),
             )
         }
@@ -213,7 +219,7 @@ private fun AppBody(
     onOpenHandled: () -> Unit,
     access: CalendarAccess,
     compactHeader: Boolean,
-    isOnline: Boolean,
+    offlineMessage: String?,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
@@ -222,7 +228,7 @@ private fun AppBody(
             subtitle = appTabs[tab].subtitle,
             compact = compactHeader,
         )
-        if (!isOnline) OfflineBanner()
+        if (offlineMessage != null) OfflineBanner(offlineMessage)
         when (tab) {
             0 -> AddScreen(vm, access, Modifier.weight(1f))
             1 -> AgendaScreen(vm, openEventId, onOpenHandled, Modifier.weight(1f))
@@ -232,8 +238,8 @@ private fun AppBody(
 }
 
 @Composable
-private fun OfflineBanner() {
+private fun OfflineBanner(message: String) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Banner("Нет сети. Приложение работает офлайн.", isError = false)
+        Banner(message, isError = false)
     }
 }
